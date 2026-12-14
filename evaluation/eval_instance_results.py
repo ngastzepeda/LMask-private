@@ -44,6 +44,10 @@ from lmask.utils.data_utils import load_tsptw_npz  # noqa: E402
 
 INSTANCE_RESULTS_DIR = ROOT_DIR / "evaluation" / "instance_results"
 CKPT_DIR = ROOT_DIR / "checkpoints"
+# TODO(lmask-depot-return): for the retrained checkpoints, make this a --ckpt_dir option
+# (e.g. checkpoints_v2) and extend parse_ckpt_name for a version/seed suffix in the run name
+# (it now expects exactly <variant>_<size>_<mode>.ckpt); write results to a new folder instead
+# of overwriting evaluation/instance_results/{size}/{variant}_{mode}.csv.
 
 log_path = ROOT_DIR / "evaluation" / "logs" / "eval_instance_results.log"
 os.makedirs(os.path.dirname(log_path), exist_ok=True)

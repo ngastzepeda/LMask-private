@@ -56,6 +56,13 @@ cleaned="${cleaned//__/_}"   # collapse any resulting double underscore
 cleaned="${cleaned#_}"       # trim leading underscore
 cleaned="${cleaned%_}"       # trim trailing underscore
 run_name="${group}_${cleaned}"
+# TODO(lmask-depot-return): put a version and the seed into run_name before retraining
+# (e.g. "${group}_${cleaned}_v2_s${seed}"; the seed currently only arrives as "seed=..." in "$@").
+# The run folder is logs/runs/<group>/<run_name>/<YYYY-MM-DD_HH> (configs/logger/wandb.yaml), so
+# without it, seeds of one experiment started in the same hour share a folder and overwrite each
+# other's checkpoints, and gather_checkpoints.py would mix them into one resume chain.
+# Then gather with: bash gather_checkpoints.sh --dest checkpoints_v2 (the default dest
+# checkpoints/ would overwrite the old <run_name>_{best,last}.ckpt).
 
 mkdir -p "$current_folder/out"
 
