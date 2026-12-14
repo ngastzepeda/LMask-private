@@ -52,17 +52,28 @@ def get_action_mask(td, lookahead_step=2, round_error_epsilon=1e-5):
         visited_step1_per_choice = td["visited"].unsqueeze(1) | eye  # [B, n+1, n+1]
         grandsucc_check = (grandsucc_feasible | visited_step1_per_choice).all(dim=-1)  # [B, n+1]
 
+        # TODO(lmask-depot-return): CHECK this change (Claude, 2026-12-14). Before, the
+        # lookahead never checked that the vehicle can still get back to the depot (node 0)
+        # before its deadline tw_late[:, 0]: the depot is excluded via visited/eye above.
+        # Added: successor j is only allowed if, after serving j, the depot is still reachable
+        # in time; and (grandchildren) every still-unvisited k must be servable directly after
+        # j AND allow a timely return from k. Both are necessary conditions (by the triangle
+        # inequality, a later visit of k cannot return earlier), so no feasible tour is cut.
+        # duration_matrix[i, 0] = dist(i, 0) + service(i). Only this branch (lookahead_step: 2)
+        # is used for our results; steps 1 and 3 are unchanged. Needs retraining.
+        depot_late = tw_late[:, :1]  # [B, 1]
+        succ_back = (
+            service_start_time_succ + td["duration_matrix"][:, :, 0]
+            <= depot_late + round_error_epsilon
+        )  # [B, n+1]
+        grandsucc_back = (
+            service_start_time_grandsucc + td["duration_matrix"][:, None, :, 0]
+            <= depot_late.unsqueeze(-1) + round_error_epsilon
+        )  # [B, n+1 (j), n+1 (k)]
+        grandsucc_check = ((grandsucc_feasible & grandsucc_back) | visited_step1_per_choice).all(dim=-1)  # [B, n+1]
+
         unvisited = ~td["visited"]
-        # TODO(lmask-depot-return): the lookahead never checks that the vehicle can still get
-        # back to the depot (node 0) before the depot deadline tw_late[:, 0] (the depot is
-        # excluded via visited/eye above). This is the branch used for our results
-        # (lookahead_step: 2). With duration_matrix[i, 0] = dist(i, 0) + service(i), e.g.:
-        #   succ_back = service_start_time_succ + td["duration_matrix"][:, :, 0] <= tw_late[:, :1] + eps
-        #   -> AND into can_visit; ideally also after each grandchild, AND into grandsucc_feasible:
-        #   service_start_time_grandsucc + td["duration_matrix"][:, None, :, 0] <= tw_late[:, :1, None] + eps
-        # The reply to the reviewers (reply.tex:33) says this constraint was enforced; so far only
-        # PIP has it (PIP-constraint-private dc19ff5 / 3cfd5d2). Needs retraining.
-        can_visit = unvisited & succ_feasible & grandsucc_check  # [B, n+1]
+        can_visit = unvisited & succ_feasible & succ_back & grandsucc_check  # [B, n+1]
 
     elif lookahead_step == 3:
         batch_size, num_nodes, _ = td["locs"].shape
@@ -173,17 +184,21 @@ class TSPTWEnv(RL4COEnvBase):
 
         visited = td["visited"].scatter_(1, new_node[..., None], True)
         done = visited.sum(dim=-1) == visited.size(-1)
-        # TODO(lmask-depot-return): the return to the depot is never timed: the depot is marked
-        # visited at reset (_reset: visited[:, 0] = True) and the episode ends once all nodes are
-        # visited, so a late return (after time_windows[:, 0, 1]) counts as feasible. Re-check of
-        # the AMAI test sets (2026-12-14, AMAI2025 data/analysis/2026-12-05_neural_recheck/
-        # lmask_exact/): feasible lmask n20 993 -> 966, n50 955 -> 945 (amai: 996 -> 986,
-        # 958 -> 954), n100 unaffected. Fix: for rows where `done`, compute
-        #   ret = new_time + get_distance(new_loc, td["locs"][:, 0])
-        # and set td["time_window_violation"][:, 0] = clamp(ret - time_windows[:, 0, 1], min=0)
-        # (index 0 is otherwise always 0). _get_reward sums all violations, so this feeds the
-        # training penalty AND the feasibility test in evaluation/eval_instance_results.py.
-        # Also add it to the backtracking env's _get_violations if that env is ever used.
+        # TODO(lmask-depot-return): CHECK this change (Claude, 2026-12-14). Before, the return
+        # to the depot was never timed: the depot is marked visited at reset and the episode
+        # ends once all nodes are visited, so a late return counted as feasible. Re-check of the
+        # AMAI test sets (AMAI2025 data/analysis/2026-12-05_neural_recheck/lmask_exact/):
+        # feasible lmask n20 993 -> 966, n50 955 -> 945 (amai: 996 -> 986, 958 -> 954), n100
+        # unaffected. Now, when the tour is complete, the lateness of the return is written to
+        # time_window_violation[:, 0] (otherwise always 0): _get_reward sums all violations, so
+        # it enters the training penalty AND the feasibility test of
+        # evaluation/eval_instance_results.py. Not done for TSPTWLazyMaskEnv (its violations
+        # come from utils/ops.get_time_window_violations; that env is not used for our results).
+        return_time = new_time + get_distance(new_loc, td["locs"][:, 0])  # [B]
+        return_violation = torch.clamp(return_time - td["time_windows"][:, 0, 1], min=0.0)
+        td["time_window_violation"][:, 0] = torch.where(
+            done, return_violation, td["time_window_violation"][:, 0]
+        )
         reward = torch.zeros_like(done, dtype=torch.float32)
 
         td.update(
