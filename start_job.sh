@@ -55,14 +55,27 @@ cleaned="${cfg//amai/}"      # drop the redundant "amai" token
 cleaned="${cleaned//__/_}"   # collapse any resulting double underscore
 cleaned="${cleaned#_}"       # trim leading underscore
 cleaned="${cleaned%_}"       # trim trailing underscore
-run_name="${group}_${cleaned}"
-# TODO(lmask-depot-return): put a version and the seed into run_name before retraining
-# (e.g. "${group}_${cleaned}_v2_s${seed}"; the seed currently only arrives as "seed=..." in "$@").
-# The run folder is logs/runs/<group>/<run_name>/<YYYY-MM-DD_HH> (configs/logger/wandb.yaml), so
-# without it, seeds of one experiment started in the same hour share a folder and overwrite each
-# other's checkpoints, and gather_checkpoints.py would mix them into one resume chain.
-# Then gather with: bash gather_checkpoints.sh --dest checkpoints_v2 (the default dest
-# checkpoints/ would overwrite the old <run_name>_{best,last}.ckpt).
+# TODO(lmask-depot-return): CHECK this change (Claude, 2026-12-14). Version and seed are now part
+# of the run name, e.g. lmask_n20_v2_s33609. The run folder is
+# logs/runs/<group>/<run_name>/<YYYY-MM-DD_HH> (configs/logger/wandb.yaml): without the seed, seeds
+# of one experiment started in the same hour would share a folder and overwrite each other's
+# checkpoints, and gather_checkpoints.py would mix them into one resume chain. The seed is read
+# from the "seed=..." override (submit_jobs.sh and resume_jobs.py always pass it, so a resumed
+# run gets the same name). Old runs (before v2) are named without version and seed.
+# Gather with: bash gather_checkpoints.sh --dest checkpoints_v2
+run_version="v2"
+seed=""
+for arg in "$@"; do
+    case "$arg" in
+        seed=*) seed="${arg#seed=}" ;;
+    esac
+done
+if [ -z "$seed" ]; then
+    echo "Error: pass the seed as an override (seed=<int>), it is part of the run name."
+    exit 1
+fi
+run_name="${group}_${cleaned}_${run_version}_s${seed}"
+echo "Run name: $run_name"
 
 mkdir -p "$current_folder/out"
 
