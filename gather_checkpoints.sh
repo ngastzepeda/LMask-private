@@ -18,7 +18,7 @@ mkdir -p out/gather_ckpt
 # Wrapper for gather_checkpoints.py (same convention as resume_jobs.sh):
 # load the Python module, source the venv, then run the gather script.
 #
-#   sbatch gather_checkpoints.sh                # copy into checkpoints/ (no git)
+#   sbatch gather_checkpoints.sh                # copy v2 runs into checkpoints_v2/ (no git)
 #   sbatch gather_checkpoints.sh --git-add      # ...and git add the folder
 
 module load lang/Python/3.12.3-GCCcore-13.2.0
@@ -31,4 +31,8 @@ else
     exit 1
 fi
 
-python "gather_checkpoints.py" $*
+# TODO(lmask-depot-return): CHECK this change (Claude, 2026-12-14). Defaults for the
+# retraining: only v2 runs, copied to checkpoints_v2/ (old checkpoints/ and its manifest.csv
+# stay untouched). Arguments given on the command line come later and win, e.g.
+#   sbatch gather_checkpoints.sh --dest checkpoints --only lmask_n20
+python "gather_checkpoints.py" --dest checkpoints_v2 --only v2 "$@"

@@ -134,6 +134,9 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--logs-dir", default="logs/runs", help="root of run dirs")
     ap.add_argument("--dest", default="checkpoints", help="destination folder")
+    # TODO(lmask-depot-return): CHECK this change (Claude, 2026-12-14): --only, see below.
+    ap.add_argument("--only", default=None,
+                    help="only gather runs whose name contains this string (e.g. v2)")
     ap.add_argument("--git-add", action="store_true",
                     help="git add the destination folder after copying")
     args = ap.parse_args()
@@ -145,6 +148,8 @@ def main():
     for name in sorted(os.listdir(args.logs_dir)):
         run_dir = os.path.join(args.logs_dir, name)
         if not os.path.isdir(run_dir) or name == "None":
+            continue
+        if args.only is not None and args.only not in name:
             continue
 
         # only the current lineage (newest wandb id + its resumed ancestors)
