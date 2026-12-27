@@ -26,11 +26,11 @@ attempt's wandb id and every older attempt sharing it:
   - best.ckpt: among lineage attempts, pick the one with the highest
     best_model_score stored in the checkpoint (monitor mode "max",
     e.g. val/max_aug_reward). Falls back to the newest attempt's best.ckpt
-    if no score is readable.
+    if no score is readable. best_feas.ckpt (v2 runs) likewise, by val/ins_feas_rate.
   - last.ckpt: among lineage attempts, pick the one with the highest epoch
     stored in the checkpoint. Falls back to the newest attempt's last.ckpt.
 
-Copies go to flat files <dest>/<run_name>_{best,last}.ckpt plus a manifest.csv
+Copies go to flat files <dest>/<run_name>_{best,best_feas,last}.ckpt plus a manifest.csv
 recording source path, epoch, and score for provenance. logs/ is gitignored,
 so copying out is required for the checkpoints to be committable at all.
 """
@@ -45,7 +45,7 @@ import sys
 import torch
 
 
-def ckpt_info(path):
+def ckpt_info(path, monitor=None):
     """Return (epoch, best_model_score) stored in a Lightning checkpoint."""
     try:
         blob = torch.load(path, map_location="cpu", weights_only=False)
@@ -56,6 +56,9 @@ def ckpt_info(path):
     epoch = int(epoch) if epoch is not None else None
     score = None
     for key, state in (blob.get("callbacks") or {}).items():
+        # Note: v2 runs have two ModelCheckpoint callbacks; take the score of the one for `monitor`.
+        if monitor is not None and f"'monitor': '{monitor}'" not in str(key):
+            continue
         if "ModelCheckpoint" in str(key) and isinstance(state, dict):
             s = state.get("best_model_score")
             if s is not None:
@@ -109,7 +112,7 @@ def lineage_attempts(run_dir):
     return kept
 
 
-def pick(run_dir, lineage, filename, rank_key):
+def pick(run_dir, lineage, filename, rank_key, monitor=None, newest_on_tie=True):
     """Best candidate of `filename` across the given lineage attempts.
 
     rank_key maps (epoch, score) -> sortable value or None to express
@@ -121,12 +124,18 @@ def pick(run_dir, lineage, filename, rank_key):
         path = os.path.join(run_dir, ts, "checkpoints", filename)
         if not os.path.isfile(path):
             continue
-        epoch, score = ckpt_info(path)
+        epoch, score = ckpt_info(path, monitor)
         rank = rank_key(epoch, score)
-        if best is None or (rank is not None and (best[0] is None or rank >= best[0])):
+        if best is None or best[0] is None:
+            take = True  # first candidate, or keep newest among unranked
+        elif rank is None:
+            take = False
+        else:
+            # Note: best checkpoints keep the earliest attempt on ties, like Lightning within a
+            # run (matters for val/ins_feas_rate, which often ties).
+            take = rank > best[0] or (newest_on_tie and rank == best[0])
+        if take:
             best = (rank, path, epoch, score)
-        elif rank is None and best[0] is None:
-            best = (rank, path, epoch, score)  # keep newest among unranked
     return best  # or None if the file exists in no attempt
 
 
@@ -155,14 +164,15 @@ def main():
         # only the current lineage (newest wandb id + its resumed ancestors)
         lineage = lineage_attempts(run_dir)
         # best: highest stored best_model_score (mode "max"); last: highest epoch
-        best = pick(run_dir, lineage, "best.ckpt", lambda ep, sc: sc)
+        best = pick(run_dir, lineage, "best.ckpt", lambda ep, sc: sc, "val/max_aug_reward", newest_on_tie=False)
+        best_feas = pick(run_dir, lineage, "best_feas.ckpt", lambda ep, sc: sc, "val/ins_feas_rate", newest_on_tie=False)
         last = pick(run_dir, lineage, "last.ckpt", lambda ep, sc: ep)
         if best is None and last is None:
             print(f"- {name}: no checkpoints in any attempt -> skip", file=sys.stderr)
             continue
 
         os.makedirs(args.dest, exist_ok=True)
-        for kind, cand in (("best", best), ("last", last)):
+        for kind, cand in (("best", best), ("best_feas", best_feas), ("last", last)):
             if cand is None:
                 print(f"- {name}: no {kind}.ckpt found", file=sys.stderr)
                 continue

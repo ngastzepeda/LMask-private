@@ -206,7 +206,7 @@ def get_parser():
     p.add_argument("--device", type=str, default="auto",
                    help="auto | cpu | cuda | mps")
     p.add_argument("--modes", nargs="+", default=["best", "last"],
-                   choices=["best", "last"])
+                   choices=["best", "best_feas", "last"])
     p.add_argument("--batch_size", type=int, default=250,
                    help="instances per forward pass (x8 augmentations internally)")
     p.add_argument("--bks_csv", type=str, default=str(DEFAULT_BKS_CSV),

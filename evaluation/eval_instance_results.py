@@ -180,7 +180,7 @@ def get_parser():
     p.add_argument("--device", type=str, default="auto",
                    help="auto | cpu | cuda | mps")
     p.add_argument("--modes", nargs="+", default=["best"],
-                   choices=["best", "last"],
+                   choices=["best", "best_feas", "last"],
                    help="which checkpoints to evaluate (default: best only)")
     p.add_argument("--batch_size", type=int, default=250,
                    help="instances per forward pass (x8 augmentations internally)")

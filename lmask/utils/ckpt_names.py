@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 CKPT_NAME_RE = re.compile(
-    r"^(?P<variant>[a-z]+)_(?P<size>n\d+(?:_[sm]w)?)(?:_(?P<tag>v\d+_s\d+))?_(?P<mode>best|last)\.ckpt$"
+    r"^(?P<variant>[a-z]+)_(?P<size>n\d+(?:_[sm]w)?)(?:_(?P<tag>v\d+_s\d+))?_(?P<mode>best_feas|best|last)\.ckpt$"
 )
 
 
