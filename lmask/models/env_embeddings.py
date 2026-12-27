@@ -93,10 +93,12 @@ class TSPDLRIEContext(nn.Module):
 
 
 class TSPTWInitEmbedding(nn.Module):
-    def __init__(self, embed_dim, linear_bias=True, node_dim: int = 4, tw_normalize=True, loc_scalar=1.0):
+    def __init__(self, embed_dim, linear_bias=True, node_dim: int = 4, tw_normalize=True, loc_scalar=1.0, use_service_time=False):
         # node_dim = 4 : x, y, tw_early, tw_late, temporarily service time is set to zero for all customers
         super(TSPTWInitEmbedding, self).__init__()
-        self.init_embed = nn.Linear(node_dim, embed_dim, bias=linear_bias)
+        # Note: optional service time as 5th feature (AMAI data has service times); False keeps old checkpoints loadable.
+        self.use_service_time = use_service_time
+        self.init_embed = nn.Linear(node_dim + int(use_service_time), embed_dim, bias=linear_bias)
         self.depot_embed = nn.Linear(2, embed_dim, bias=linear_bias)
         self.tw_normalize = tw_normalize
         self.loc_scalar = loc_scalar
@@ -109,7 +111,12 @@ class TSPTWInitEmbedding(nn.Module):
         
         # [B, 1, 2]->[B, 1, embed_dim], [B, n, 4]->[B, n, embed_dim]
         depot_embedding = self.depot_embed(depot)
-        node_embeddings = self.init_embed(torch.cat([customers, time_windows], dim=-1))
+        node_features = [customers, time_windows]
+        if getattr(self, "use_service_time", False):
+            service_time = td["service_time"][:, 1:, None]
+            service_time = service_time / td["time_windows"][:, :1, 1:] if self.tw_normalize else service_time
+            node_features.append(service_time / self.loc_scalar)
+        node_embeddings = self.init_embed(torch.cat(node_features, dim=-1))
         return torch.cat([depot_embedding, node_embeddings], dim=-2)
 
 

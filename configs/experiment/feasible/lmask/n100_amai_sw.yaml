@@ -12,6 +12,7 @@ model:
   _target_: lmask.models.model.LMaskPenaltyModel
   policy:
     _target_: lmask.models.policy.TSPTWPolicy
+    use_service_time: true
   penalty_type: combined_penalty
   entropy_coef: 0.05
   optimizer_kwargs:

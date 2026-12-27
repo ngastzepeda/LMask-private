@@ -130,10 +130,11 @@ class TSPTWPolicy(AttentionModelPolicy):
         init_embedding: TSPTWInitEmbedding = None,
         context_embedding: TSPTWContext = None,
         decoder_class: str = None,
+        use_service_time: bool = False,
         **kwargs,
     ):
         if init_embedding is None:
-            init_embedding = TSPTWInitEmbedding(embed_dim=embed_dim)
+            init_embedding = TSPTWInitEmbedding(embed_dim=embed_dim, use_service_time=use_service_time)
         if context_embedding is None:
             context_embedding = TSPTWContext(embed_dim=embed_dim)
 
@@ -183,10 +184,11 @@ class TSPTWRIEPolicy(AttentionModelPolicy):
         init_embedding: TSPTWInitEmbedding = None,
         context_embedding: TSPTWRIEContext = None,
         decoder_class: str = None,
+        use_service_time: bool = False,
         **kwargs,
     ):
         if init_embedding is None:
-            init_embedding = TSPTWInitEmbedding(embed_dim=embed_dim)
+            init_embedding = TSPTWInitEmbedding(embed_dim=embed_dim, use_service_time=use_service_time)
         if context_embedding is None:
             context_embedding = TSPTWRIEContext(embed_dim=embed_dim, num_intensity_classes=num_intensity_classes)
         dynamic_embedding = StaticEmbedding(embed_dim=embed_dim)
