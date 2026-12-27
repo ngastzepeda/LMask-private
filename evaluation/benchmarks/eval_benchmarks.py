@@ -70,6 +70,7 @@ import json
 import os
 import re
 import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -81,8 +82,8 @@ from tensordict.tensordict import TensorDict
 ROOT_DIR = pyrootutils.setup_root(__file__, indicator=".gitignore", pythonpath=True)
 
 from lmask.models.model import LMaskPenaltyModel  # noqa: E402
+from lmask.utils.ckpt_names import parse_ckpt_name, results_suffix  # noqa: E402
 
-RESULTS_DIR = ROOT_DIR / "evaluation" / "benchmarks" / "results"
 CKPT_DIR = ROOT_DIR / "checkpoints"
 DEFAULT_MANIFEST = (
     ROOT_DIR.parent
@@ -244,14 +245,6 @@ def load_manifest(path):
         return json.load(f)
 
 
-def parse_ckpt_name(fname):
-    """'lmask_n100_sw_best.ckpt' -> (run, mode, variant, size)."""
-    stem = fname[: -len(".ckpt")]
-    run, mode = stem.rsplit("_", 1)
-    variant, size = run.split("_", 1)
-    return run, mode, variant, size
-
-
 def ckpt_size_key(size_token):
     """Map a checkpoint size token to a manifest size-match key.
 
@@ -262,17 +255,17 @@ def ckpt_size_key(size_token):
     return m.group(1) if m else size_token
 
 
-def discover_jobs(modes):
+def discover_jobs(ckpt_dir, modes):
     jobs = []
-    for path in sorted(CKPT_DIR.glob("*.ckpt")):
+    for path in sorted(ckpt_dir.glob("*.ckpt")):
         try:
-            run, mode, variant, size = parse_ckpt_name(path.name)
+            job = parse_ckpt_name(path.name)
         except ValueError:
             logger.warning(f"Skipping unparseable checkpoint name: {path.name}")
             continue
-        if mode not in modes:
+        if job["mode"] not in modes:
             continue
-        jobs.append(dict(run=run, mode=mode, variant=variant, size=size, ckpt=path))
+        jobs.append(dict(job, ckpt=path))
     return jobs
 
 
@@ -309,8 +302,8 @@ def run_inference(env, policy, augment, n_aug, td_input):
 
 
 @torch.inference_mode()
-def evaluate_ckpt(job, manifest, device, eps, warmup=True):
-    ckpt_name = f"{job['variant']}_{job['size']}_{job['mode']}"
+def evaluate_ckpt(job, manifest, device, eps, results_dir, warmup=True):
+    ckpt_name = f"{job['run']}_{job['mode']}"
     sizes, instances = instances_for_ckpt(job, manifest)
     if not instances:
         logger.warning(
@@ -366,8 +359,8 @@ def evaluate_ckpt(job, manifest, device, eps, warmup=True):
             "runtime": runtime,
         })
 
-    os.makedirs(RESULTS_DIR, exist_ok=True)
-    out_path = RESULTS_DIR / f"{ckpt_name}.csv"
+    os.makedirs(results_dir, exist_ok=True)
+    out_path = results_dir / f"{ckpt_name}.csv"
     pd.DataFrame(rows).to_csv(out_path, index=False)
 
     n_feas = sum(r["feasible"] for r in rows)
@@ -392,6 +385,9 @@ def get_parser():
                    help="time-window violation tolerance for the exact feasibility check")
     p.add_argument("--no_warmup", action="store_true",
                    help="disable the untimed warm-up forward per checkpoint")
+    p.add_argument("--ckpt_dir", type=str, default=str(CKPT_DIR),
+                   help="checkpoint folder, e.g. checkpoints_v2 (results go to "
+                        "evaluation/benchmarks/results_v2/)")
     return p
 
 
@@ -399,12 +395,17 @@ if __name__ == "__main__":
     args = get_parser().parse_args()
     device = get_device(args.device)
     manifest = load_manifest(args.manifest)
+    ckpt_dir = Path(args.ckpt_dir)
+    if not ckpt_dir.is_absolute():
+        ckpt_dir = ROOT_DIR / ckpt_dir
+    results_dir = ROOT_DIR / "evaluation" / "benchmarks" / f"results{results_suffix(ckpt_dir)}"
 
     jobs = []
     for mode in args.modes:
-        jobs.extend(discover_jobs([mode]))
+        jobs.extend(discover_jobs(ckpt_dir, [mode]))
     logger.info(f"Discovered {len(jobs)} checkpoints; manifest={args.manifest}")
     print(f"Discovered {len(jobs)} checkpoints; manifest={os.path.basename(args.manifest)}")
 
     for job in jobs:
-        evaluate_ckpt(job, manifest, device, args.eps, warmup=not args.no_warmup)
+        evaluate_ckpt(job, manifest, device, args.eps, warmup=not args.no_warmup,
+                      results_dir=results_dir)

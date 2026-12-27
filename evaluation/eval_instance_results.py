@@ -1,4 +1,4 @@
-"""Evaluate the LMask TSPTW checkpoints in checkpoints/ and record *per-instance*
+"""Evaluate the LMask TSPTW checkpoints in checkpoints/ (or --ckpt_dir) and record *per-instance*
 results, so gaps to BKS can be recomputed later without re-running the models.
 
 This is the per-instance sibling of evaluation/eval_checkpoints.py. It shares the
@@ -10,10 +10,12 @@ costs match AMAI's ``cost * domain_size``), but instead of aggregating over the
 
 Output layout (one csv per evaluated checkpoint)::
 
-    evaluation/instance_results/{size}/{variant}_{mode}.csv
+    evaluation/instance_results{suffix}/{size}/{variant}[_{tag}]_{mode}.csv
 
-with ``size`` in {n20, n50, n100_sw, n100_mw}, ``variant`` in {lmask, amai}, and
-``mode`` in {best, last}. Each csv has columns:
+with ``size`` in {n20, n50, n100_sw, n100_mw}, ``variant`` in {lmask, amai},
+``mode`` in {best, last}, ``tag`` the version/seed of v2 runs (e.g. v2_s33609, absent
+for old runs) and ``suffix`` from the checkpoint folder (checkpoints -> '',
+checkpoints_v2 -> '_v2'; see lmask/utils/ckpt_names.py). Each csv has columns:
 
     instance     0-based instance index (matches the npz / AMAI ordering)
     feasibility  True if a feasible solution was found for this instance
@@ -29,6 +31,7 @@ baseline results csv is current.
 import argparse
 import os
 import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -40,14 +43,10 @@ from rl4co.utils.ops import unbatchify
 ROOT_DIR = pyrootutils.setup_root(__file__, indicator=".gitignore", pythonpath=True)
 
 from lmask.models.model import LMaskPenaltyModel  # noqa: E402
+from lmask.utils.ckpt_names import parse_ckpt_name, results_suffix  # noqa: E402
 from lmask.utils.data_utils import load_tsptw_npz  # noqa: E402
 
-INSTANCE_RESULTS_DIR = ROOT_DIR / "evaluation" / "instance_results"
 CKPT_DIR = ROOT_DIR / "checkpoints"
-# TODO(lmask-depot-return): for the retrained checkpoints, make this a --ckpt_dir option
-# (e.g. checkpoints_v2) and extend parse_ckpt_name for a version/seed suffix in the run name
-# (it now expects exactly <variant>_<size>_<mode>.ckpt); write results to a new folder instead
-# of overwriting evaluation/instance_results/{size}/{variant}_{mode}.csv.
 
 log_path = ROOT_DIR / "evaluation" / "logs" / "eval_instance_results.log"
 os.makedirs(os.path.dirname(log_path), exist_ok=True)
@@ -71,14 +70,6 @@ def instance_dir(size: str) -> str:
 
 def get_test_file(size: str) -> str:
     return str(ROOT_DIR / "data" / "feasible" / "npz" / instance_dir(size) / "test_1k.npz")
-
-
-def parse_ckpt_name(fname: str):
-    """'lmask_n100_sw_best.ckpt' -> (run, mode, variant, size)."""
-    stem = fname[: -len(".ckpt")]
-    run, mode = stem.rsplit("_", 1)          # ('lmask_n100_sw', 'best')
-    variant, size = run.split("_", 1)         # ('lmask', 'n100_sw')
-    return run, mode, variant, size
 
 
 @torch.inference_mode()
@@ -164,23 +155,23 @@ def evaluate_ckpt(ckpt_path, size, device, batch_size):
     })
 
 
-def discover_jobs(modes):
-    """Scan checkpoints/ for *_{mode}.ckpt and build one job per file."""
+def discover_jobs(ckpt_dir, modes):
+    """Scan ckpt_dir for *_{mode}.ckpt and build one job per file."""
     jobs = []
-    for path in sorted(CKPT_DIR.glob("*.ckpt")):
+    for path in sorted(ckpt_dir.glob("*.ckpt")):
         try:
-            run, mode, variant, size = parse_ckpt_name(path.name)
+            job = parse_ckpt_name(path.name)
         except ValueError:
             logger.warning(f"Skipping unparseable checkpoint name: {path.name}")
             continue
-        if mode not in modes:
+        if job["mode"] not in modes:
             continue
-        if instance_dir(size) not in ("n20_amai", "n50_amai", "n100_amai_sw", "n100_amai_mw"):
-            logger.warning(f"Skipping {path.name}: unknown size token '{size}'.")
+        if instance_dir(job["size"]) not in ("n20_amai", "n50_amai", "n100_amai_sw", "n100_amai_mw"):
+            logger.warning(f"Skipping {path.name}: unknown size token '{job['size']}'.")
             continue
-        label = f"TSPTW | {instance_dir(size)} - {variant}"
-        jobs.append(dict(run=run, mode=mode, variant=variant, size=size,
-                         ckpt=path, label=label))
+        tag = f" {job['tag']}" if job["tag"] else ""
+        job.update(ckpt=path, label=f"TSPTW | {instance_dir(job['size'])} - {job['variant']}{tag}")
+        jobs.append(job)
     return jobs
 
 
@@ -193,15 +184,22 @@ def get_parser():
                    help="which checkpoints to evaluate (default: best only)")
     p.add_argument("--batch_size", type=int, default=250,
                    help="instances per forward pass (x8 augmentations internally)")
+    p.add_argument("--ckpt_dir", type=str, default=str(CKPT_DIR),
+                   help="checkpoint folder, e.g. checkpoints_v2 (results go to "
+                        "evaluation/instance_results_v2/)")
     return p
 
 
 if __name__ == "__main__":
     args = get_parser().parse_args()
     device = get_device(args.device)
+    ckpt_dir = Path(args.ckpt_dir)
+    if not ckpt_dir.is_absolute():
+        ckpt_dir = ROOT_DIR / ckpt_dir
+    results_dir = ROOT_DIR / "evaluation" / f"instance_results{results_suffix(ckpt_dir)}"
 
     for mode in args.modes:
-        jobs = discover_jobs([mode])
+        jobs = discover_jobs(ckpt_dir, [mode])
         logger.info(f"Discovered {len(jobs)} '{mode}' checkpoints")
         print(f"Discovered {len(jobs)} '{mode}' checkpoints")
 
@@ -209,9 +207,10 @@ if __name__ == "__main__":
             df = evaluate_ckpt(job["ckpt"], job["size"], device, args.batch_size)
             if df is None:
                 continue
-            out_dir = INSTANCE_RESULTS_DIR / job["size"]
+            out_dir = results_dir / job["size"]
             os.makedirs(out_dir, exist_ok=True)
-            out_path = out_dir / f"{job['variant']}_{mode}.csv"
+            tag = f"_{job['tag']}" if job["tag"] else ""
+            out_path = out_dir / f"{job['variant']}{tag}_{mode}.csv"
             df.to_csv(out_path, index=False)
 
             n_feas = int(df["feasibility"].sum())
