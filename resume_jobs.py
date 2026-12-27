@@ -7,6 +7,7 @@ loads the Python module and sources the venv):
     bash resume_jobs.sh                    # scan logs/runs and sbatch the resumes
     bash resume_jobs.sh --dry_run          # only print what would be submitted
     bash resume_jobs.sh --include-finished # also resume runs that reached max_epochs
+    bash resume_jobs.sh --only ""          # also old runs (default: only names with "_v2_")
 
 For each run under
 
@@ -106,11 +107,13 @@ def latest_attempt_with_ckpt(run_dir):
     return None
 
 
-def discover(logs_dir):
+def discover(logs_dir, only):
     rows = []
     for name in sorted(os.listdir(logs_dir)):
         run_dir = os.path.join(logs_dir, name)
         if not os.path.isdir(run_dir) or name == "None":
+            continue
+        if only and only not in name:
             continue
         ts = latest_attempt_with_ckpt(run_dir)
         if ts is None:
@@ -156,12 +159,15 @@ def main():
                     help="also resume runs that already reached max_epochs")
     ap.add_argument("--dry_run", action="store_true",
                     help="print sbatch commands without submitting")
+    # Note: resuming an old run would continue it under a v2 name with the fixed code.
+    ap.add_argument("--only", default="_v2_",
+                    help='only resume runs whose name contains this string ("" = all)')
     args = ap.parse_args()
 
     if not os.path.isdir(args.logs_dir):
         sys.exit(f"logs dir not found: {args.logs_dir}")
 
-    rows = discover(args.logs_dir)
+    rows = discover(args.logs_dir, args.only)
 
     # summary table
     print(f"\n{'run':28} {'attempt':16} {'epoch/max':11} {'wandb':10} experiment")

@@ -17,4 +17,4 @@ else
     exit 1
 fi
 
-python "resume_jobs.py" $*
+python "resume_jobs.py" "$@"

@@ -31,8 +31,5 @@ else
     exit 1
 fi
 
-# TODO(lmask-depot-return): CHECK this change (Claude, 2026-12-14). Defaults for the
-# retraining: only v2 runs, copied to checkpoints_v2/ (old checkpoints/ and its manifest.csv
-# stay untouched). Arguments given on the command line come later and win, e.g.
-#   sbatch gather_checkpoints.sh --dest checkpoints --only lmask_n20
+# Note: defaults for the v2 runs; arguments given on the command line come later and win.
 python "gather_checkpoints.py" --dest checkpoints_v2 --only v2 "$@"

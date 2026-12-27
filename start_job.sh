@@ -55,14 +55,7 @@ cleaned="${cfg//amai/}"      # drop the redundant "amai" token
 cleaned="${cleaned//__/_}"   # collapse any resulting double underscore
 cleaned="${cleaned#_}"       # trim leading underscore
 cleaned="${cleaned%_}"       # trim trailing underscore
-# TODO(lmask-depot-return): CHECK this change (Claude, 2026-12-14). Version and seed are now part
-# of the run name, e.g. lmask_n20_v2_s33609. The run folder is
-# logs/runs/<group>/<run_name>/<YYYY-MM-DD_HH> (configs/logger/wandb.yaml): without the seed, seeds
-# of one experiment started in the same hour would share a folder and overwrite each other's
-# checkpoints, and gather_checkpoints.py would mix them into one resume chain. The seed is read
-# from the "seed=..." override (submit_jobs.sh and resume_jobs.py always pass it, so a resumed
-# run gets the same name). Old runs (before v2) are named without version and seed.
-# Gather with: bash gather_checkpoints.sh --dest checkpoints_v2
+# Note: version and seed in the run name (e.g. lmask_n20_v2_s33609), so seeds never share a run folder.
 run_version="v2"
 seed=""
 for arg in "$@"; do

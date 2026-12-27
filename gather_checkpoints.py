@@ -4,9 +4,10 @@
 Runs on the cluster from the repo root, ALWAYS via the bash wrapper (which
 loads the Python module and sources the venv):
 
-    bash gather_checkpoints.sh                # copy into checkpoints/ (no git)
+    bash gather_checkpoints.sh                # copy v2 runs into checkpoints_v2/ (no git)
     bash gather_checkpoints.sh --git-add      # ...and git add the folder
     bash gather_checkpoints.sh --dest somedir # different destination folder
+    bash gather_checkpoints.sh --only lmask   # runs whose name contains "lmask"
 
 IMPORTANT: resumed runs create one timestamp dir per attempt
 (logs/runs/<name>/<YYYY-MM-DD_HH>/), and the checkpoint callback only writes a
@@ -134,7 +135,6 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--logs-dir", default="logs/runs", help="root of run dirs")
     ap.add_argument("--dest", default="checkpoints", help="destination folder")
-    # TODO(lmask-depot-return): CHECK this change (Claude, 2026-12-14): --only, see below.
     ap.add_argument("--only", default=None,
                     help="only gather runs whose name contains this string (e.g. v2)")
     ap.add_argument("--git-add", action="store_true",
