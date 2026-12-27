@@ -29,6 +29,11 @@ def get_action_mask(td, lookahead_step=2, round_error_epsilon=1e-5):
         d_ij = get_distance(gather_by_index(td["locs"], curr_node)[:, None, :], td["locs"])  # [B, n+1]
         arrival_time = td["current_time"][:, None] + d_ij
         can_reach_in_time = arrival_time <= (td["time_windows"][..., 1] + round_error_epsilon)  # [B, n+1]
+        # Note: the depot return was never checked; now each successor must allow a timely return.
+        d_j0 = get_distance(td["locs"], td["locs"][:, :1])  # [B, n+1]
+        return_time = torch.max(arrival_time, td["time_windows"][..., 0]) + td["service_time"] + d_j0
+        can_return_in_time = return_time <= (td["time_windows"][:, :1, 1] + round_error_epsilon)  # [B, n+1]
+        can_reach_in_time = can_reach_in_time & can_return_in_time
 
         all_succ_feasible = (td["visited"] | can_reach_in_time).all(dim=-1, keepdim=True)  # [B, 1]
         unvisited = ~td["visited"]
@@ -40,7 +45,8 @@ def get_action_mask(td, lookahead_step=2, round_error_epsilon=1e-5):
 
         tw_early, tw_late = td["time_windows"].unbind(-1)
 
-        dur_cur_succ = td["duration_matrix"][batch_idx, td["current_node"], :]
+        # Note: was duration_matrix, but current_time already includes the current node's service time.
+        dur_cur_succ = td["distance_matrix"][batch_idx, td["current_node"], :]
 
         service_start_time_succ = torch.max(td["current_time"].unsqueeze(1) + dur_cur_succ, tw_early)
         service_start_time_grandsucc = torch.max(service_start_time_succ.unsqueeze(-1) + td["duration_matrix"], tw_early.unsqueeze(1))
@@ -52,15 +58,7 @@ def get_action_mask(td, lookahead_step=2, round_error_epsilon=1e-5):
         visited_step1_per_choice = td["visited"].unsqueeze(1) | eye  # [B, n+1, n+1]
         grandsucc_check = (grandsucc_feasible | visited_step1_per_choice).all(dim=-1)  # [B, n+1]
 
-        # TODO(lmask-depot-return): CHECK this change (Claude, 2026-12-14). Before, the
-        # lookahead never checked that the vehicle can still get back to the depot (node 0)
-        # before its deadline tw_late[:, 0]: the depot is excluded via visited/eye above.
-        # Added: successor j is only allowed if, after serving j, the depot is still reachable
-        # in time; and (grandchildren) every still-unvisited k must be servable directly after
-        # j AND allow a timely return from k. Both are necessary conditions (by the triangle
-        # inequality, a later visit of k cannot return earlier), so no feasible tour is cut.
-        # duration_matrix[i, 0] = dist(i, 0) + service(i). Only this branch (lookahead_step: 2)
-        # is used for our results; steps 1 and 3 are unchanged. Needs retraining.
+        # Note: the depot return was never checked; now required after j and after each remaining k.
         depot_late = tw_late[:, :1]  # [B, 1]
         succ_back = (
             service_start_time_succ + td["duration_matrix"][:, :, 0]
@@ -81,7 +79,8 @@ def get_action_mask(td, lookahead_step=2, round_error_epsilon=1e-5):
 
         tw_early, tw_late = td["time_windows"].unbind(-1)
 
-        dur_cur_succ = td["duration_matrix"][batch_idx, td["current_node"], :]
+        # Note: was duration_matrix, but current_time already includes the current node's service time.
+        dur_cur_succ = td["distance_matrix"][batch_idx, td["current_node"], :]
         service_start_time_succ = torch.max(td["current_time"].unsqueeze(1) + dur_cur_succ, tw_early)
 
         service_start_time_grandsucc = torch.max(service_start_time_succ.unsqueeze(-1) + td["duration_matrix"], tw_early.unsqueeze(1))  # [B, n+1, n+1]
@@ -91,6 +90,17 @@ def get_action_mask(td, lookahead_step=2, round_error_epsilon=1e-5):
         grandsucc_feasible = service_start_time_grandsucc <= (tw_late.unsqueeze(1) + round_error_epsilon)  # [B, n+1, n+1]
         greatgrandsucc_feasible = service_start_time_greatgrandsucc <= (tw_late.unsqueeze(1).unsqueeze(1) + round_error_epsilon)  # [B, n+1, n+1, n+1]
 
+        # Note: the depot return was never checked; now required after j, k and l.
+        depot_late = tw_late[:, :1]  # [B, 1]
+        dur_to_depot = td["duration_matrix"][:, :, 0]  # [B, n+1]
+        succ_back = service_start_time_succ + dur_to_depot <= depot_late + round_error_epsilon  # [B, n+1]
+        grandsucc_feasible = grandsucc_feasible & (
+            service_start_time_grandsucc + dur_to_depot[:, None, :] <= depot_late[:, :, None] + round_error_epsilon
+        )  # [B, n+1, n+1]
+        greatgrandsucc_feasible = greatgrandsucc_feasible & (
+            service_start_time_greatgrandsucc + dur_to_depot[:, None, None, :]
+            <= depot_late[:, :, None, None] + round_error_epsilon
+        )  # [B, n+1, n+1, n+1]
 
         # visited_step1_per_choice [B, n+1, n+1]: for each step-1 candidate, the visited set after taking that single step.
         # visited_step2_per_choice_pair [B, n+1, n+1, n+1]: for each (step-1, step-2) candidate pair, the visited set after taking two steps in sequence.
@@ -110,7 +120,7 @@ def get_action_mask(td, lookahead_step=2, round_error_epsilon=1e-5):
         greatgrand_check = greatgrand_check | has_no_unvisited_grandchild
 
         unvisited = ~td["visited"]
-        can_visit = unvisited & succ_feasible & grandsucc_check & greatgrand_check  # [B, n+1]
+        can_visit = unvisited & succ_feasible & succ_back & grandsucc_check & greatgrand_check  # [B, n+1]
 
     return can_visit
 
@@ -184,16 +194,8 @@ class TSPTWEnv(RL4COEnvBase):
 
         visited = td["visited"].scatter_(1, new_node[..., None], True)
         done = visited.sum(dim=-1) == visited.size(-1)
-        # TODO(lmask-depot-return): CHECK this change (Claude, 2026-12-14). Before, the return
-        # to the depot was never timed: the depot is marked visited at reset and the episode
-        # ends once all nodes are visited, so a late return counted as feasible. Re-check of the
-        # AMAI test sets (AMAI2025 data/analysis/2026-12-05_neural_recheck/lmask_exact/):
-        # feasible lmask n20 993 -> 966, n50 955 -> 945 (amai: 996 -> 986, 958 -> 954), n100
-        # unaffected. Now, when the tour is complete, the lateness of the return is written to
-        # time_window_violation[:, 0] (otherwise always 0): _get_reward sums all violations, so
-        # it enters the training penalty AND the feasibility test of
-        # evaluation/eval_instance_results.py. Not done for TSPTWLazyMaskEnv (its violations
-        # come from utils/ops.get_time_window_violations; that env is not used for our results).
+        # Note: a late return to the depot was never penalized or counted as infeasible; its
+        # lateness now goes into time_window_violation[:, 0].
         return_time = new_time + get_distance(new_loc, td["locs"][:, 0])  # [B]
         return_violation = torch.clamp(return_time - td["time_windows"][:, 0, 1], min=0.0)
         td["time_window_violation"][:, 0] = torch.where(
@@ -322,7 +324,8 @@ class TSPTWLazyMaskEnv(LazyMaskEnvBase):
                 td_reset["distance_matrix"] = td["distance_matrix"]
             else:
                 td_reset["distance_matrix"] = torch.cdist(td["locs"], td["locs"], p=2, compute_mode="donot_use_mm_for_euclid_dist")
-                td_reset["duration_matrix"] = td_reset["distance_matrix"]
+                # Note: service time was missing here (TSPTWEnv adds it too).
+                td_reset["duration_matrix"] = td_reset["distance_matrix"] + td["service_time"][:, :, None]
 
         if self.disable_backtracking:
             td_reset["backtrack_budget_reached"] = torch.ones_like(td_reset["backtrack_budget_reached"])
@@ -364,8 +367,20 @@ class TSPTWLazyMaskEnv(LazyMaskEnvBase):
     def _get_violations(self, td, actions):
         tw_late = td["time_windows"][..., 1]
         tw_late_tour = gather_by_index(tw_late, actions)
-        tw_viol = torch.clamp(td["time_stack"][:, 1:] - tw_late_tour, min=0.0)  # [B, n]
-        return tw_viol
+        # Note: time_stack holds departure times, so subtract the service time; the depot return
+        # was never checked and is appended as the last column.
+        service_start = td["time_stack"][:, 1:] - gather_by_index(td["service_time"], actions)
+        tw_viol = torch.clamp(service_start - tw_late_tour, min=0.0)  # [B, n]
+
+        last_node = actions[:, -1]
+        if self.get_reward_by_distance:
+            batch_idx = torch.arange(actions.size(0), device=actions.device)
+            d_last_depot = td["distance_matrix"][batch_idx, last_node, 0]
+        else:
+            d_last_depot = get_distance(gather_by_index(td["locs"], last_node), td["locs"][:, 0])
+        return_time = td["time_stack"][:, -1] + d_last_depot
+        return_viol = torch.clamp(return_time - tw_late[:, 0], min=0.0)  # [B]
+        return torch.cat([tw_viol, return_viol[:, None]], dim=-1)
 
     def _step(self, td):
 
