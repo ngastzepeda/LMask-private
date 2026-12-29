@@ -10,10 +10,12 @@ loads the Python module and sources the venv):
     bash gather_checkpoints.sh --only lmask   # runs whose name contains "lmask"
 
 IMPORTANT: resumed runs create one timestamp dir per attempt
-(logs/runs/<name>/<YYYY-MM-DD_HH>/), and the checkpoint callback only writes a
-new best.ckpt into the CURRENT attempt's dir if a new best occurs after the
-resume. The true best of a run may therefore live in an EARLIER attempt dir
-than the newest last.ckpt.
+(logs/runs/<name>/<YYYY-MM-DD_HH>/). Lightning restores the best score only if
+the checkpoint dir is unchanged, so every attempt tracks its own best and writes
+its own best.ckpt (the first validation after a resume always does, even if it
+is worse than an earlier attempt's best). The true best of a run may therefore
+live in an EARLIER attempt dir; this script compares the stored scores across
+attempts.
 
 BUT not every timestamp dir belongs to the same training trajectory: a fresh
 restart (e.g. after fixing a bug) also creates a new dir, and then the old
